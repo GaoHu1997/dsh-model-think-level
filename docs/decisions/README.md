@@ -16,4 +16,5 @@
 - [0010 — 切换 Wire 协议时协议专属 compat 随同一次写入自动清理](0010-protocol-switch-compat-cleanup-in-write.md) — 已接受；在 `ctx.remote.settings` 上加可拆卸写 seam，把 `stripForeignCompat` 并入卡片自己那次 mutate，避免内核 `resolveModelCompat` 在保存时拒绝整条路由
 - [0011 — 自动继续的累计时限不跨会话恢复复活](0011-auto-continue-duration-restore.md) — 已接受；冷恢复时作废超过 `maxChainMinutes` 的 `startedAt`，仍保留次数与请求预算防绕过，停止/开关语义不变
 - [0012 — 自动继续不观察、不改写官方重试](0012-auto-continue-ignores-official-retry.md) — 已接受；删除 `provider-retrying` 与官方重试计数、移除官方 `retryPolicy` 入口隐藏，判定只看 `turn/end`，我们发的「继续」才算我们的
+- [0013 — 输入框菜单为宿主自己的选项行留出高度](0013-composer-reserves-space-for-host-option-rows.md) — 已接受；宿主把「启用智能体团队协作」渲染进同一个封顶弹层，复刻体已把 360px 占满导致整行被裁；改为按 `conversation.input.model.options` 的行数把额度写成 `--bre-host-rows`，从模型面板 196px 里扣，开关与它的确认弹层、状态投影全部仍由宿主拥有
 

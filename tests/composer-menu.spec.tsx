@@ -18,8 +18,18 @@ import { directoryFixture, fakeApi, JOIN_FIXTURE, makeCtx, makeJoin, waitFor } f
 /** The `apply()` context shape, mirroring tests/client.spec.tsx. */
 type Ctx = Parameters<typeof import('../src/client/index.js').apply>[0]
 
-/** Build the composer card + the given official pane, and return the menu. */
-function buildMenu(pane: 'root' | 'model' | 'effort', surfaceRole: 'menu' | 'group' = 'menu'): HTMLElement {
+/**
+ * Build the composer card + the given official pane, and return the menu.
+ * @param pane - the pane the host opened the popover in.
+ * @param surfaceRole - the role the host stamped on the surface.
+ * @param hostOptions - how many `conversation.input.model.options` rows the
+ *   composition contributes (the kernel's Agent-Team switch is one).
+ */
+function buildMenu(
+  pane: 'root' | 'model' | 'effort',
+  surfaceRole: 'menu' | 'group' = 'menu',
+  hostOptions = 0,
+): HTMLElement {
   document.body.insertAdjacentHTML('beforeend', `
     <div data-composer-card>
       <button aria-haspopup="menu" aria-controls="seat-menu">DeepSeek V4 · High</button>
@@ -59,6 +69,21 @@ function buildMenu(pane: 'root' | 'model' | 'effort', surfaceRole: 'menu' | 'gro
       <button role="menuitemradio" aria-checked="false" title="Low"><span>Low</span></button>
     `)
   }
+  // The host's own option outlet: the shell wraps every slot render site in a
+  // `[data-slot]` anchor (`display: contents`), and the kernel's Agent-Team
+  // switch registers one row into it (model-selection's
+  // `conversation.input.model.options` list slot). It renders INSIDE this same
+  // popover, below the body the plugin mounts.
+  if (hostOptions > 0) {
+    const rows = Array.from({ length: hostOptions }, (_, i) => `
+      <div class="tm_row">
+        <span class="tm_label">Enable agent teamwork${i === 0 ? '' : ` ${i + 1}`}</span>
+        <button type="button" role="switch" aria-checked="false" class="tm_switch">off</button>
+      </div>
+    `).join('')
+    menu.insertAdjacentHTML('beforeend',
+      `<div data-slot="conversation.input.model.options" style="display: contents">${rows}</div>`)
+  }
   return menu
 }
 
@@ -67,6 +92,7 @@ async function withAppliedMenu(
   pane: 'root' | 'model' | 'effort',
   body: (menu: HTMLElement, handlers: { calls: () => number; dispose: () => void }) => Promise<void>,
   surfaceRole: 'menu' | 'group' = 'menu',
+  hostOptions = 0,
 ): Promise<void> {
   const { apply } = await import('../src/client/index.js')
   const api = fakeApi(() => Promise.resolve(makeJoin(structuredClone(JOIN_FIXTURE))))
@@ -90,7 +116,7 @@ async function withAppliedMenu(
   let calls = 0
   const probe = (): void => { calls += 1 }
   try {
-    const menu = buildMenu(pane, surfaceRole)
+    const menu = buildMenu(pane, surfaceRole, hostOptions)
     menu.addEventListener('keydown', probe)
     document.body.addEventListener('keydown', probe)
     apply(h.ctx as unknown as Ctx)
@@ -172,6 +198,57 @@ describe('official sizing is never touched', () => {
     const { STYLES } = await import('../src/client/styles.js')
     expect(STYLES).not.toContain('bre-model-menu-searching')
     expect(STYLES).not.toContain('[data-bre-search]')
+  })
+})
+
+describe('host option rows inside the popover (issue #3)', () => {
+  /** The vertical budget the card reserves for host rows, '' when none. */
+  const budgetOf = (menu: HTMLElement): string =>
+    menu.querySelector<HTMLElement>('[data-bre-slider="1"]')?.style.getPropertyValue('--bre-host-rows') ?? ''
+
+  it('reserves room for the kernel Agent-Team switch instead of letting the capped popover clip it', async () => {
+    await withAppliedMenu('root', async (menu) => {
+      await waitFor(() => budgetOf(menu) !== '')
+      expect(budgetOf(menu)).toBe('40px')
+      // The switch itself stays the KERNEL's own control: not hidden, not
+      // restyled, not moved out of its outlet — only the room it needs is
+      // bought back out of the model panel above it.
+      const outlet = menu.querySelector<HTMLElement>('[data-slot="conversation.input.model.options"]')!
+      expect(outlet).not.toBeNull()
+      expect(outlet.style.display).not.toBe('none')
+      expect(outlet.getAttribute('aria-hidden')).toBeNull()
+      const toggle = outlet.querySelector<HTMLElement>('button[role="switch"]')!
+      expect(toggle).not.toBeNull()
+      expect(toggle.style.display).toBe('')
+      expect(toggle.closest<HTMLElement>('[style*="none"]')).toBeNull()
+      // The official popover element itself still carries no inline sizing.
+      expect(menu.getAttribute('style')).toBeNull()
+    }, 'menu', 1)
+  })
+
+  it('budgets one row per contributed row and leaves the panel untouched without one', async () => {
+    await withAppliedMenu('root', async (menu) => {
+      await waitFor(() => menu.querySelector('[data-bre-slider="1"]') !== null)
+      // Give the debounced scan a chance to (wrongly) reserve anything.
+      await new Promise(resolve => setTimeout(resolve, 300))
+      expect(budgetOf(menu)).toBe('')
+    })
+    await withAppliedMenu('root', async (menu) => {
+      await waitFor(() => budgetOf(menu) === '80px')
+    }, 'menu', 2)
+  })
+
+  it('gives the space back when the composition stops contributing rows', async () => {
+    await withAppliedMenu('root', async (menu) => {
+      await waitFor(() => budgetOf(menu) === '40px')
+      menu.querySelector('[data-slot="conversation.input.model.options"]')!.remove()
+      await waitFor(() => budgetOf(menu) === '')
+    }, 'menu', 1)
+  })
+
+  it('carries the budget through the stylesheet rather than a second card height', async () => {
+    const { STYLES } = await import('../src/client/styles.js')
+    expect(STYLES).toContain('height: calc(196px - var(--bre-host-rows, 0px))')
   })
 })
 
