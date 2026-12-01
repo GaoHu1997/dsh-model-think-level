@@ -1016,12 +1016,22 @@ body[data-ds-dark-theme] {
    official popover measured for the old two-row body, or the popover clips the
    footer's last line (切换模型下方被截断). The slider head above the track
    (.bre-effort-slider-head: 18px of text + 6px of margin) is paid for OUT of
-   this height, so the card's total is unchanged. */
+   this height, so the card's total is unchanged.
+
+   --bre-host-rows is the space the popover must ALSO carry for rows the HOST
+   renders into it below this body — chiefly the kernel's own
+   「启用智能体团队协作」 switch in the conversation.input.model.options slot
+   (issue #3). The popover is capped at min(360px, 100dvh - 96px) with
+   overflow: hidden, and this body already sat on that cap, so the switch fell
+   entirely below the clip and could not be clicked. The injection counts the
+   rows in that slot and hands the reserved number down as a custom property
+   (see composer-menu.ts); zero when the composition contributes no such row,
+   which leaves the 196px above untouched. */
 .bre-panel-models {
   flex-direction: row;
   align-items: stretch;
   gap: 0;
-  height: 196px;
+  height: calc(196px - var(--bre-host-rows, 0px));
   max-height: none;
   overflow: hidden;
   padding: 0;

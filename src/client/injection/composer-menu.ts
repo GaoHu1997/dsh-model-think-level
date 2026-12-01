@@ -100,6 +100,37 @@ const rePlaceInFrame = (): void => {
 }
 
 /**
+ * The sanctioned slot the kernel renders its OWN composer options into: the
+ * 「启用智能体团队协作」 switch (issue #3) and any other row another plugin
+ * contributes. The outlet anchor carries `data-slot` (the shell's documented
+ * addressable surface) and `display: contents`, so its element children are
+ * the rows themselves.
+ */
+const HOST_OPTIONS_SLOT = 'conversation.input.model.options'
+
+/** The custom property the card reads its host-row budget from. */
+const HOST_ROW_BUDGET_VAR = '--bre-host-rows'
+
+/**
+ * Vertical space one host-owned option row takes out of the model panel.
+ *
+ * The kernel renders that slot INTO the same popover as this replica, below the
+ * body. The popover is height-capped by the host (`ModelSelect.module.css`
+ * `.menu`: `max-height: min(360px, calc(100dvh - 96px))`, `overflow: hidden`)
+ * and the replica body already filled that cap to the pixel, so the host row
+ * was pushed entirely below the clip: with the plugin switched on the Agent-Team
+ * switch could not be clicked at all (issue #3 — measured 395px of content in a
+ * 360px popover, the switch sitting at 362.5…384.5px).
+ *
+ * 40px covers the row's declared 34px min-height (`TeamModeToggle.module.css`)
+ * plus a few pixels of slack, so the switch lands inside the popover instead of
+ * on its edge. Deliberately a constant and NOT a measurement: the reconcile runs
+ * on every mutation of the page, and reading `getBoundingClientRect` there would
+ * force a layout on the typing path (see 0007-dom-poll-cost-guards).
+ */
+const HOST_OPTION_ROW_PX = 40
+
+/**
  * Build the composer menu injection.
  * @param deps - menu lookup, copy, locale refresh, preference and directory.
  * @returns the injection's {@link ComposerMenuInjection} face.
@@ -116,6 +147,10 @@ export function createComposerMenu(deps: ComposerMenuDeps): ComposerMenuInjectio
   // reconcile would feed the Models-page MutationObserver.
   let sliderDirectory: ModelDirectoryLike | undefined
   let searchMount: ForeignMount | undefined
+  // The host-row budget last written to the wrapper (`''` = none,
+  // `undefined` = never applied on this root). Kept so a reconcile only touches
+  // the DOM when the reserved height really changed; reset with the root.
+  let hostBudget: string | undefined
   let lastModelPane: boolean | undefined
   let lastOwnedSurface: boolean | undefined
   let triggerDirectory: ModelDirectoryLike | undefined
@@ -302,12 +337,50 @@ export function createComposerMenu(deps: ComposerMenuDeps): ComposerMenuInjectio
     }
   }
 
+  /**
+   * The host option rows the popover currently carries.
+   * @param menu - the live popover surface.
+   * @returns how many rows the `conversation.input.model.options` outlet holds
+   *   (0 when the composition contributes none).
+   */
+  const hostOptionRows = (menu: HTMLElement): number =>
+    menu.querySelector<HTMLElement>(`[data-slot="${HOST_OPTIONS_SLOT}"]`)?.childElementCount ?? 0
+
+  /**
+   * Budget the model panel for the host's own option rows (see
+   * {@link HOST_OPTION_ROW_PX}).
+   *
+   * The value travels as a custom property on the wrapper — the one node this
+   * module owns that is an ancestor of the card — so the stylesheet keeps
+   * owning geometry and the replica needs no extra prop. Writing it only when
+   * it actually changes keeps this off the mutation path's hot loop.
+   */
+  const syncHostRowBudget = (menu: HTMLElement, wrapper: HTMLElement): void => {
+    // The drilled model-list pane is this plugin's WHOLE surface: every official
+    // child is hidden there (see reconcileSliderInto), so a row the host happened
+    // to render would be invisible and must not cost the list any height.
+    const rows = isDrilledModelPane(menu) ? 0 : hostOptionRows(menu)
+    const next = rows === 0 ? '' : `${rows * HOST_OPTION_ROW_PX}px`
+    if (next === hostBudget) return
+    // The first application rides the open path's own pane-change re-place; a
+    // LATER change (a row contributed while the menu is already up) does not,
+    // and the host's card keeps the pre-change height until something resizes.
+    const first = hostBudget === undefined
+    hostBudget = next
+    if (next === '') wrapper.style.removeProperty(HOST_ROW_BUDGET_VAR)
+    else wrapper.style.setProperty(HOST_ROW_BUDGET_VAR, next)
+    if (!first) rePlaceInFrame()
+  }
+
   /** Reconcile the slider into the official model menu (idempotent). */
   const reconcileSliderInto = (menu: HTMLElement): void => {
     if (!sliderEnabled()) {
       unmountReact(sliderMount)
       sliderMount = undefined
       sliderDirectory = undefined
+      // The next mount starts from a clean wrapper, so the remembered budget
+      // must not describe the root that just went away.
+      hostBudget = undefined
       // The preference flipped off while the menu stayed open: the host menu
       // must go back to the official content-sized box AND its root cells
       // must become visible again (the active branch hides them inline).
@@ -343,6 +416,7 @@ export function createComposerMenu(deps: ComposerMenuDeps): ComposerMenuInjectio
       unmountReact(sliderMount)
       sliderMount = undefined
       sliderDirectory = undefined
+      hostBudget = undefined
     }
     // React re-renders the menu around a foreign node; keep our wrapper as the
     // menu's FIRST child by re-inserting it whenever a re-render displaced it.
@@ -376,6 +450,9 @@ export function createComposerMenu(deps: ComposerMenuDeps): ComposerMenuInjectio
     }
     // The replicated popover body takes the upstream .re-model-menu box.
     menu.classList.add('bre-model-menu-host')
+    // Leave room for the host's own option rows (the Agent-Team switch): they
+    // render into this same capped popover, below this body.
+    syncHostRowBudget(menu, sliderMount.wrapper)
     // Popover replication rules, mirroring upstream's pane behaviour:
     //  - A surface upstream OPENED IN THE MODEL LIST pane (`role="group"`, see
     //    {@link isDrilledModelPane}) is this plugin's too: the replica's two
@@ -500,6 +577,7 @@ export function createComposerMenu(deps: ComposerMenuDeps): ComposerMenuInjectio
     unmountReact(sliderMount)
     sliderMount = undefined
     sliderDirectory = undefined
+    hostBudget = undefined
     unmountSearch()
     // The fiber is going away while the popover may still be open: the host
     // must get its own children back, not a body hidden by a dead injection.
